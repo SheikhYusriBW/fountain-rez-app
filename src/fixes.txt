@@ -1,0 +1,318 @@
+✅ How to Fix This, Step-by-Step
+Here is the step-by-step plan to fix your project.
+
+1. The reportWebVitals Error
+Your src/index.js file is trying to import ./reportWebVitals.
+
+Easy Fix: Open src/index.js. Find and delete these two lines:
+
+JavaScript
+
+import reportWebVitals from './reportWebVitals';
+// ...
+reportWebVitals();
+This function is for performance metrics and is not essential for your app to run.
+
+Correct Fix: Create a new file named src/reportWebVitals.js and paste this standard Create React App code into it:
+
+JavaScript
+
+// src/reportWebVitals.js
+const reportWebVitals = onPerfEntry => {
+  if (onPerfEntry && onPerfEntry instanceof Function) {
+    import('web-vitals').then(({ getCLS, getFID, getFCP, getLCP, getTTFB }) => {
+      getCLS(onPerfEntry);
+      getFID(onPerfEntry);
+      getFCP(onPerfEntry);
+      getLCP(onPerfEntry);
+      getTTFB(onPerfEntry);
+    });
+  }
+};
+
+export default reportWebVitals;
+2. Centralize Your Firebase & Helper Functions
+This is the most important step. All your components need access to Firebase (db, auth) and your helper functions (generateCheckInCode, etc.). Create one file to manage all of this.
+
+Create this file: src/firebase.js
+
+JavaScript
+
+// src/firebase.js
+import { initializeApp } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
+
+// --- Firebase Configuration ---
+// IMPORTANT: Replace this with YOUR Firebase configuration
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_AUTH_DOMAIN",
+  projectId: "YOUR_PROJECT_ID",
+  storageBucket: "YOUR_STORAGE_BUCKET",
+  messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
+  appId: "YOUR_APP_ID"
+};
+
+// --- Global Firebase & App Variables ---
+const appId = 'visitor-app-default';
+let app, auth, db;
+
+try {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+} catch (e) {
+  console.error("Error initializing Firebase:", e);
+}
+
+// --- Firestore Collection Paths ---
+export const userProfilePath = (userId) => `/artifacts/${appId}/users/${userId}/roles/profile`;
+export const overnightRequestCollectionPath = () => `/artifacts/${appId}/public/data/overnightRequests`;
+export const dayVisitorLogCollectionPath = () => `/artifacts/${appId}/public/data/dayVisitorLogs`;
+
+/**
+ * Generates a random 6-digit code.
+ */
+export const generateCheckInCode = () => {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+};
+
+/**
+ * Check if a room is single (ends with 08 or 15)
+ */
+export const isSingleRoom = (roomNumber) => {
+  const baseRoom = roomNumber.split('.')[0];
+  const lastTwoDigits = baseRoom.slice(-2);
+  return lastTwoDigits === '08' || lastTwoDigits === '15';
+};
+
+/**
+ * Get base room number (e.g., "101.1" -> "101")
+ */
+export const getBaseRoom = (roomNumber) => {
+  return roomNumber.split('.')[0];
+};
+
+// --- Export the essentials ---
+export { app, auth, db, appId };
+3. Create Your Missing Component Files
+Now, create a new file for each component from your error list. You must copy the component code from your original file and add the necessary imports at the top.
+
+src/App.jsx (Your New Main App)
+Your main src/App.jsx file should only contain the App component, LoginScreen, and LoadingScreen. It will import the other components.
+
+JavaScript
+
+// src/App.jsx
+import React, { useState, useEffect } from 'react';
+import { 
+  getAuth, 
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  sendPasswordResetEmail
+} from 'firebase/auth';
+import { getFirestore, doc, getDoc } from 'firebase/firestore';
+
+// Import our new firebase config and the missing components
+import { auth, db, userProfilePath } from './firebase'; // <-- IMPORT 1
+import AppTabs from './components/layout/AppTabs'; // <-- IMPORT 2
+import OvernightTenantView from './features/overnight/OvernightTenantView'; // <-- IMPORT 3
+import OvernightManagerView from './features/overnight/OvernightManagerView'; // <-- IMPORT 4
+import DayVisitorView from './features/dayvisitor/DayVisitorView'; // <-- IMPORT 5
+import ReceptionDashboard from './features/reception/ReceptionDashboard'; // <-- IMPORT 6
+import NavBar from './components/layout/NavBar'; // (You will need to create this file too)
+
+/**
+ * Main App Component
+ */
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [currentView, setCurrentView] = useState('overnight');
+
+  useEffect(() => {
+    if (!auth) return;
+
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (currentUser) {
+        setUser(currentUser);
+        
+        const profileRef = doc(db, userProfilePath(currentUser.uid));
+        const profileSnap = await getDoc(profileRef);
+        
+        if (profileSnap.exists()) {
+          setUserProfile(profileSnap.data());
+        }
+        setLoading(false);
+      } else {
+        setUser(null);
+        setUserProfile(null);
+        setLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  if (loading) {
+    return <LoadingScreen />;
+  }
+
+  if (!user) {
+    return <LoginScreen />;
+  }
+
+  if (!userProfile) {
+    return <LoadingScreen message="Loading your profile..." />;
+  }
+
+  // Security role sees reception dashboard
+  if (userProfile.role === 'security') {
+    return (
+      <div className="antialiased font-inter bg-gray-50 min-h-screen">
+        <NavBar user={user} userProfile={userProfile} />
+        <ReceptionDashboard user={user} />
+      </div>
+    );
+  }
+
+  // Tenant and Manager roles see tabbed interface
+  return (
+    <div className="antialiased font-inter bg-gray-50 min-h-screen">
+      <NavBar user={user} userProfile={userProfile} />
+      <main className="p-4 md:p-8 max-w-7xl mx-auto">
+        <AppTabs 
+          currentView={currentView} 
+          setCurrentView={setCurrentView} 
+          userRole={userProfile.role} 
+        />
+        <div className="mt-6">
+          {currentView === 'overnight' && (
+            userProfile.role === 'tenant' 
+              ? <OvernightTenantView user={user} userProfile={userProfile} /> 
+              : <OvernightManagerView user={user} />
+          )}
+          {currentView === 'day_visitor' && <DayVisitorView user={user} userProfile={userProfile} />}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+// You can keep these components here or move them to their own files
+// (e.g., src/components/auth/LoginScreen.jsx)
+
+/**
+ * Login Screen
+ */
+const LoginScreen = () => {
+  // ... (Paste the LoginScreen code here)
+};
+
+/**
+ * Loading Screen
+ */
+const LoadingScreen = ({ message = "Loading System..." }) => (
+  // ... (Paste the LoadingScreen code here)
+);
+src/components/layout/AppTabs.jsx
+Create this folder and file.
+
+JavaScript
+
+// src/components/layout/AppTabs.jsx
+import React from 'react';
+
+/**
+ * Navigation Tabs
+ */
+const AppTabs = ({ currentView, setCurrentView, userRole }) => {
+  const tabs = [
+    { id: 'overnight', label: 'Overnight Guests' },
+    { id: 'day_visitor', label: 'Day Visitors' },
+  ];
+
+  return (
+    <div className="border-b border-gray-200">
+      <nav className="-mb-px flex space-x-8" aria-label="Tabs">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setCurrentView(tab.id)}
+            className={`whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm ${
+              currentView === tab.id
+                ? 'border-blue-500 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+};
+
+export default AppTabs;
+src/features/reception/ReceptionDashboard.jsx
+Create this folder and file. This file is more complex because it depends on other components and Firebase.
+
+JavaScript
+
+// src/features/reception/ReceptionDashboard.jsx
+import React, { useState, useEffect } from 'react';
+import { db, dayVisitorLogCollectionPath, overnightRequestCollectionPath } from '../../firebase'; // <-- IMPORT 1
+import { 
+  collection, 
+  query, 
+  where, 
+  onSnapshot, 
+  getDocs, 
+  doc, 
+  updateDoc, 
+  serverTimestamp,
+  addDoc
+} from 'firebase/firestore';
+
+// You will also need to move DayLogCard, ReceptionManualRegistrationForm, and Input
+// into their own files and import them here.
+// For example:
+// import DayLogCard from '../dayvisitor/DayLogCard';
+// import ReceptionManualRegistrationForm from './ReceptionManualRegistrationForm';
+// import Input from '../../components/common/Input';
+
+
+// --- PASTE ALL THE RECEPTION COMPONENTS HERE ---
+// (ReceptionDashboard, ReceptionManualRegistrationForm)
+
+// --- PASTE ALL THE SHARED COMPONENTS IT NEEDS ---
+// (DayLogCard, Input)
+
+// --- Make sure to export the main one ---
+// export default ReceptionDashboard;
+
+// ... (Paste the code for ReceptionDashboard, ReceptionManualRegistrationForm, DayLogCard, and Input here)
+// ... (Then add 'export default ReceptionDashboard' at the end)
+4. Your Full Task
+Your full task is to create a new file for every component from your error list.
+
+Create the file in the correct folder (e.g., src/features/overnight/OvernightManagerView.jsx).
+
+Move the component code (e.g., const OvernightManagerView = ...) into that new file.
+
+Add export default ComponentName at the bottom of the new file.
+
+Add all necessary imports at the top of the new file. This includes:
+
+import React, { useState, ... } from 'react';
+
+Firebase functions: import { db, auth, ... } from '../../firebase';
+
+Firestore functions: import { doc, getDoc, ... } from 'firebase/firestore';
+
+Other components: import Input from '../../components/common/Input';
+
+This process of breaking components into their own files is the standard for all React projects and is the core solution to your errors.
